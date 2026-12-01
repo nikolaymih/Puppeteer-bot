@@ -2,6 +2,7 @@ import puppeteer, { Browser, Page } from 'puppeteer';
 import pathLib from 'path';
 import os from 'os';
 import { handleStepFour, handleStepThree, handleStepOnePerson, handleStepOneCompany, handleStepTwo, handleStepFive, kepLogin, handleStepSix, finalStepSeven, handleLogoutFromSession } from '@src/puppeteer/steps';
+import { domClick } from '@src/puppeteer/dom';
 import { IEntry } from '@src/models/Entry';
 import { goToLink, RepresentativeValues } from '@src/common/misc';
 import ExecutorService from '@src/services/ExecutorService';
@@ -171,7 +172,7 @@ async function executeEntry(entry: IEntry, isThereNextEntry: boolean, page?: Pag
       await new Promise((resolve) => setTimeout(resolve, 500));
       // Натискане на бутона Заявки услуга, който вече води към започването на процеса за следващ номер
       await page.waitForSelector('#servicename > h1');
-      await page.locator('#ARTICLE-CONTENT > div:nth-child(1) > div.left-side > button').click();
+      await domClick(page, '#ARTICLE-CONTENT > div:nth-child(1) > div.left-side > button');
 
       return page;
     }

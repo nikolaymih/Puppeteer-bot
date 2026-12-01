@@ -2,9 +2,13 @@ import {Page} from 'puppeteer';
 import path from 'path';
 import {IEntry} from '@src/models/Entry';
 import {initiateScreenShot} from '@src/puppeteer/index';
+import {domClick, waitForVisibility, POLL_MS} from '@src/puppeteer/dom';
 import keySender from 'node-key-sender';
 import {keyboard, Key} from '@nut-tree-fork/nut-js';
 import {windowManager} from 'node-window-manager';
+
+// Отвореният модал. Без 'body > div:nth-child(7)': броят на децата на body зависи от профила на Chrome (напр. разширения).
+const MODAL = 'div.modal.fade.show > div > div';
 
 async function sendKeysSequentially() {
   await keySender.sendKey('enter');
@@ -97,19 +101,19 @@ async function finalKepPart() {
 
 async function waitForSearchResult(page: Page, millisecondsToWait: number) {
   // Натисни бутона Търси
-  await page.locator('body > div:nth-child(7) > div > div.modal.fade.show > div > div > div.modal-body > div.search-box.search-box--report > fieldset > div.card-footer > div > div.right-side > button').click();
+  await domClick(page, `${MODAL} > div.modal-body > div.search-box.search-box--report > fieldset > div.card-footer > div > div.right-side > button`);
 
-  const selector1 = 'body > div:nth-child(7) > div > div.modal.fade.show > div > div > div.modal-body > fieldset > legend';
-  const selector2 = 'body > div:nth-child(7) > div > div.modal.fade.show > div > div > div.modal-body > div:nth-child(3)';
+  const selector1 = `${MODAL} > div.modal-body > fieldset > legend`;
+  const selector2 = `${MODAL} > div.modal-body > div:nth-child(3)`;
 
   // Add a small delay to ensure DOM updates
   await new Promise(resolve => setTimeout(resolve, 1000));
 
   const foundSelector = await Promise.race([
-    page.waitForSelector(selector1, {timeout: millisecondsToWait, visible: true})
+    waitForVisibility(page, selector1, true, millisecondsToWait)
       .then(() => selector1)
       .catch(() => selector2),
-    page.waitForSelector(selector2, {timeout: millisecondsToWait, visible: true})
+    waitForVisibility(page, selector2, true, millisecondsToWait)
       .then(() => selector2)
       .catch(() => selector2),
   ]);
@@ -175,8 +179,7 @@ export async function handleStepOnePerson(page: Page, entry: IEntry, screenshotP
   await initiateScreenShot(page, `${entry.id}/mvr-step1.jpeg`, screenshotPath);
 
   // Продължи към стъпка 3
-  // DOM click: не зависи от резолюция, скрол или припокриване (locator.click забиваше на един от лаптопите).
-  await page.$eval('#PAGE-NAV > nav > ul > li:nth-child(3) > div.nav-item-title > button', (el) => (el as HTMLElement).click());
+  await domClick(page, '#PAGE-NAV > nav > ul > li:nth-child(3) > div.nav-item-title > button');
 }
 
 export async function handleStepOneCompany(page: Page, entry: IEntry, screenshotPath: string[]) {
@@ -200,56 +203,55 @@ export async function handleStepOneCompany(page: Page, entry: IEntry, screenshot
       const input = document.querySelector('#applicant_recipientGroup\\.recipient\\.itemEntityBasicData\\.name') as HTMLInputElement;
       return input && input.value !== '';
     },
-    {timeout: 60000, polling: 200}, // polling по таймер: default 'raf' спира, ако прозорецът е закрит
+    {timeout: 60000, polling: POLL_MS},
   );
 
   // Продължи към стъпка 3
-  // DOM click: не зависи от резолюция, скрол или припокриване (locator.click забиваше на един от лаптопите).
-  await page.$eval('#PAGE-NAV > nav > ul > li:nth-child(3) > div.nav-item-title > button', (el) => (el as HTMLElement).click());
+  await domClick(page, '#PAGE-NAV > nav > ul > li:nth-child(3) > div.nav-item-title > button');
 }
 
 export async function handleStepTwo(page: Page, id: string) {
   // Премини от стъпка 3 към 4
   // Изчакване на loader-а да приключи.
-  await page.waitForSelector('.loader-overlay.load', {hidden: true});
+  await waitForVisibility(page, '.loader-overlay.load', false);
   await page.waitForFunction(() => {
     const icon = document.querySelector('ul.nav-section li.nav-item:first-child i');
     return icon && icon.classList.contains('ui-icon-processed');
-  });
+  }, {polling: POLL_MS});
   await page.waitForSelector('#ARTICLE-CONTENT > div > fieldset:nth-child(2) > div > div > p');
 
   await initiateScreenShot(page, `${id}/mvr-step2.jpeg`);
-  await page.locator('#PAGE-NAV > nav > ul > li:nth-child(4) > div.nav-item-title > button').click();
-  await page.locator('#PAGE-NAV > nav > ul > li:nth-child(4) > div.nav-item-title > button').click();
+  await domClick(page, '#PAGE-NAV > nav > ul > li:nth-child(4) > div.nav-item-title > button');
+  await domClick(page, '#PAGE-NAV > nav > ul > li:nth-child(4) > div.nav-item-title > button');
 }
 
 export async function handleStepThree(page: Page, id: string) {
   // Изчакване на loader-а да приключи.
-  await page.waitForSelector('.loader-overlay.load', {hidden: true});
+  await waitForVisibility(page, '.loader-overlay.load', false);
   await page.waitForSelector('#ARTICLE-CONTENT > div > div.ui-form.ui-form--input > fieldset:nth-child(1) > legend > h3');
   await page.waitForSelector('input[type="checkbox"]');
-  const checkboxes = await page.$$('input[type="checkbox"]');
 
-  // Loop through each checkbox and click if not checked
-  setTimeout(async () => {
-    for (const checkbox of checkboxes) {
-      const isChecked = await checkbox.evaluate(input => input.checked);
-      if (!isChecked) {
-        await checkbox.click();
+  await new Promise((resolve) => setTimeout(resolve, 500));
+
+  // Отметни всеки неотметнат чекбокс през DOM: не зависи от това дали е на екрана или покрит.
+  for (const checkbox of await page.$$('input[type="checkbox"]')) {
+    await checkbox.evaluate((input) => {
+      if (!input.checked) {
+        input.click();
       }
-    }
-  }, 500);
+    });
+  }
 
   // Wait until all checkboxes are checked
   await page.waitForFunction(() => {
     const checkboxes = Array.from(document.querySelectorAll('input[type="checkbox"]'));
     return checkboxes.length > 0 && checkboxes.every(input => (input as HTMLInputElement).checked);
-  });
+  }, {polling: POLL_MS});
 
   await initiateScreenShot(page, `${id}/mvr-step3.jpeg`);
 
   // Proceed to click the next button
-  await page.locator('#PAGE-NAV > nav > ul > li:nth-child(5) > div.nav-item-title > button').click();
+  await domClick(page, '#PAGE-NAV > nav > ul > li:nth-child(5) > div.nav-item-title > button');
 }
 
 export async function handleStepFour(page: Page, entry: IEntry) {
@@ -261,6 +263,8 @@ export async function handleStepFour(page: Page, entry: IEntry) {
 
     await page.evaluate(() => {
       const input = document.querySelector('#documentTypeID') as HTMLInputElement;
+      // Центрираме полето, за да се отвори списъкът изцяло на екрана и при малка резолюция.
+      input?.scrollIntoView({block: 'center'});
       input?.focus();
       input?.click();
     });
@@ -289,6 +293,8 @@ export async function handleStepFour(page: Page, entry: IEntry) {
   if (entry.powerAttorney) {
     await page.evaluate(() => {
       const input = document.querySelector('#documentTypeID') as HTMLInputElement;
+      // Центрираме полето, за да се отвори списъкът изцяло на екрана и при малка резолюция.
+      input?.scrollIntoView({block: 'center'});
       input?.focus();
       input?.click();
     });
@@ -307,13 +313,13 @@ export async function handleStepFour(page: Page, entry: IEntry) {
     await page.waitForFunction(() => {
       const elements = document.querySelectorAll('.ui-icon.ui-icon-download-color.mr-1');
       return elements.length >= 2;
-    });
+    }, {polling: POLL_MS});
 
     await initiateScreenShot(page, `${entry.id}/mvr-step42.jpeg`);
   }
 
   // Отиди на втора стъпка
-  await page.locator('#PAGE-NAV > nav > ul > li:nth-child(2) > div.nav-item-title > button').click();
+  await domClick(page, '#PAGE-NAV > nav > ul > li:nth-child(2) > div.nav-item-title > button');
 }
 
 export async function handleStepFive(page: Page, entry: IEntry): Promise<boolean> {
@@ -330,7 +336,7 @@ export async function handleStepFive(page: Page, entry: IEntry): Promise<boolean
   await initiateScreenShot(page, `${entry.id}/mvr-step51.jpeg`);
 
   // Избери отваряне на модал за селектиране на регистрационен номер
-  await page.locator('#ARTICLE-CONTENT > div > fieldset:nth-child(4) > div.row > div > div > div.form-group.col-auto > button').click();
+  await domClick(page, '#ARTICLE-CONTENT > div > fieldset:nth-child(4) > div.row > div > div > div.form-group.col-auto > button');
 
   // Попълни номера, който търсиш
   await page.waitForSelector('#fourDigitsCriteria_specificRegNumber');
@@ -371,40 +377,40 @@ export async function handleStepFive(page: Page, entry: IEntry): Promise<boolean
   // Ако не успяваме да намерим резултати за някой от следващите номера или първият, който е взех за да забърза апа
   // трябв да излезем от сесията
   if (result === 'logout') {
-    await page.locator('body > div:nth-child(7) > div > div.modal.fade.show > div > div > div.modal-header > button').click();
-    await page.waitForSelector('.modal', {hidden: true});
+    await domClick(page, `${MODAL} > div.modal-header > button`);
+    await waitForVisibility(page, '.modal', false);
     await handleLogoutFromSession(page);
     return false;
   }
 
   // При намерен резултат, затвори модала
-  await page.locator('body > div:nth-child(7) > div > div.modal.fade.show > div > div > div.modal-footer > div > div.right-side > button').click();
-  await page.waitForSelector('.modal', {hidden: true});
+  await domClick(page, `${MODAL} > div.modal-footer > div > div.right-side > button`);
+  await waitForVisibility(page, '.modal', false);
 
-  await page.locator('#circumstances_agreementToReceiveERefusal').click();
+  await domClick(page, '#circumstances_agreementToReceiveERefusal');
 
   // Изчакване на loader-а да приключи.
-  await page.waitForSelector('.loader-overlay.load', {hidden: true});
+  await waitForVisibility(page, '.loader-overlay.load', false);
 
   // Отиди към последна стъпка
-  await page.locator('#ARTICLE-CONTENT > div > div > div.right-side > button.btn.btn-secondary').click();
+  await domClick(page, '#ARTICLE-CONTENT > div > div > div.right-side > button.btn.btn-secondary');
 
   return true;
 }
 
 export async function handleStepSix(page: Page) {
   // Стъпка 6.
-  await page.waitForSelector('.modal', {hidden: true});
+  await waitForVisibility(page, '.modal', false);
   // Изчвакаме да се покаже текста Заявител, за да избегнем race condition с долния бутон, защото него го има и в пета стъпка.
   await page.waitForSelector('#applicantdocumentPreviewSection > div.interactive-container__content > h2');
   // Натисни бутона за подписване
-  await page.locator('#ARTICLE-CONTENT > div > div > div.right-side > button.btn.btn-primary').click();
+  await domClick(page, '#ARTICLE-CONTENT > div > div > div.right-side > button.btn.btn-primary');
 
   // Изчакване на loader-а да приключи.
-  await page.waitForSelector('.loader-overlay.load', {hidden: true});
+  await waitForVisibility(page, '.loader-overlay.load', false);
 
   // Натисни бутона за смарт карта
-  await page.locator('#SIGN_FORM > div.card-body > div.interactive-container > div > div.row.align-items-center > div:nth-child(1) > button').click();
+  await domClick(page, '#SIGN_FORM > div.card-body > div.interactive-container > div > div.row.align-items-center > div:nth-child(1) > button');
 
   // Финална част от кеп
   await finalKepPart();
@@ -417,20 +423,20 @@ export async function handleStepSix(page: Page) {
 export async function finalStepSeven(page: Page) {
   // Стъпкa 7
   // Изчакване на процеса да потвърди регистрацията и при нужда преминаваме към следващия номер
-  await page.waitForSelector('.modal', {hidden: true});
+  await waitForVisibility(page, '.modal', false);
   await page.waitForSelector('#ARTICLE-CONTENT > div.button-bar.button-bar--form.button-bar--responsive > div.left-side > button', {timeout: 300000});
-  await page.locator('#ARTICLE-CONTENT > div.button-bar.button-bar--form.button-bar--responsive > div.left-side > button').click();
+  await domClick(page, '#ARTICLE-CONTENT > div.button-bar.button-bar--form.button-bar--responsive > div.left-side > button');
 
   await new Promise((resolve) => setTimeout(resolve, 1000));
   // Натискане на бутона Заявки услуга, който вече води към започването на процеса за следващ номер
   await page.waitForSelector('#servicename > h1');
-  await page.locator('#ARTICLE-CONTENT > div:nth-child(1) > div.left-side > button').click();
+  await domClick(page, '#ARTICLE-CONTENT > div:nth-child(1) > div.left-side > button');
 
 }
 
 export async function handleLogoutFromSession(page: Page) {
-  await page.locator('#ARTICLE-CONTENT > div > div > div.left-side > button').click();
+  await domClick(page, '#ARTICLE-CONTENT > div > div > div.left-side > button');
 
-  await page.waitForSelector('body > div:nth-child(7) > div > div.modal.fade.show > div > div > div.modal-header');
-  await page.locator('#BTN_MODAL_OK').click();
+  await page.waitForSelector(`${MODAL} > div.modal-header`);
+  await domClick(page, '#BTN_MODAL_OK');
 }
